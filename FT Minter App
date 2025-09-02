@@ -1,445 +1,50 @@
-### 1.1 Project bootstrap
-
-```bash
-# create
-npx create-next-app@latest farcaster-nft-minter --ts --eslint --app --src-dir --tailwind --no-experimental-app
-cd farcaster-nft-minter
-
-# deps
-pnpm add frames.js viem zod
-pnpm add -D @types/node
-# (Optional) if you fetch profile data/images
-pnpm add axios
-
-# If you’ll call Neynar to validate frames
-pnpm add neynar@latest
-```
-
-### 1.2 Env variables (.env.local)
-
-```
-# Farcaster
-NEYNAR_API_KEY=YOUR_NEYNAR_API_KEY
-# EVM
-RPC_URL="https://mainnet.infura.io/v3/YOUR_KEY"  # or Base/Optimism/Arbitrum etc.
-CHAIN_ID=8453                                    # example: Base mainnet
-# App settings
-DEFAULT_NFT_CONTRACT=0xYourDefaultContract       # you can change from Settings UI
-MINT_FUNCTION_NAME=mint                          # name of mint function
-```
-
-### 1.3 Global helpers: `/src/lib/chain.ts`
-
-```ts
-import { createPublicClient, http } from "viem";
-import { base } from "viem/chains"; // change chain here
-
-export const chain = base; // or another chain
-export const rpc = process.env.RPC_URL!;
-export const publicClient = createPublicClient({ chain, transport: http(rpc) });
-```
-
-### 1.4 Frames route: `/src/app/frames/route.tsx`
-
-A single-frame workflow that presents a **Mint** button which returns a prepared transaction.
-
-```tsx
 import { createFrames, Button } from "frames.js/next";
-import { NextRequest } from "next/server";
 import { z } from "zod";
 
+
 const frames = createFrames({ basePath: "/frames" });
+
 
 const Settings = z.object({
-  contract: z.string().regex(/^0x[a-fA-F0-9]{40}$/),
-  fn: z.string().default(process.env.MINT_FUNCTION_NAME || "mint"),
+contract: z.string().regex(/^0x[a-fA-F0-9]{40}$/),
+fn: z.string().default(process.env.MINT_FUNCTION_NAME || "mint"),
 });
+
 
 export const GET = frames(async (ctx) => {
-  const s = Settings.safeParse({
-    contract: (ctx.searchParams.contract as string) || process.env.DEFAULT_NFT_CONTRACT,
-    fn: (ctx.searchParams.fn as string) || process.env.MINT_FUNCTION_NAME || "mint",
-  });
-
-  if (!s.success) {
-    return {
-      image: (
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "center", height: "100%", fontSize: 48 }}>
-          Invalid or missing contract
-        </div>
-      ),
-      buttons: [
-        <Button action="link" target="https://yourapp.xyz/settings">Open Settings</Button>,
-      ],
-    };
-  }
-
-  const { contract, fn } = s.data;
-
-  return {
-    image: (
-      <div style={{ display: "grid", placeItems: "center", height: "100%", fontSize: 56 }}>
-        Mint your NFT
-        <div style={{ fontSize: 24, opacity: 0.8 }}>Contract: {contract.slice(0,6)}…{contract.slice(-4)}</div>
-      </div>
-    ),
-    buttons: [
-      // tx button creates the prepared transaction for the user’s wallet
-      <Button action="tx" target={`/frames/tx?contract=${contract}&fn=${fn}`}>Mint</Button>,
-      <Button action="link" target={`https://basescan.org/address/${contract}`}>View Contract</Button>,
-    ],
-  };
+const s = Settings.safeParse({
+contract: (ctx.searchParams.contract as string) || process.env.DEFAULT_NFT_CONTRACT,
+fn: (ctx.searchParams.fn as string) || process.env.MINT_FUNCTION_NAME || "mint",
 });
-```
 
-### 1.5 Tx route for the Frame: `/src/app/frames/tx/route.ts`
 
-This returns calldata for `mint()` (or a custom function) with no params. Adjust if your mint needs parameters or value.
-
-```ts
-import { NextRequest } from "next/server";
-import { encodeFunctionData } from "viem";
-
-export async function GET(req: NextRequest) {
-  const { searchParams } = new URL(req.url);
-  const contract = searchParams.get("contract")!;
-  const fn = searchParams.get("fn") || "mint";
-
-  const data = encodeFunctionData({
-    abi: [
-      // Simple ABI entry for mint(); if your function takes args, add them.
-      { "type": "function", "name": fn, "stateMutability": "payable", "inputs": [], "outputs": [] },
-    ],
-    functionName: fn,
-    args: [],
-  });
-
-  return Response.json({
-    chainId: `eip155:${process.env.CHAIN_ID}`,
-    method: "eth_sendTransaction",
-    params: {
-      to: contract,
-      data,
-      value: "0x0", // change if paid mint
-    },
-  });
-}
-```
-
-### 1.6 Simple settings page (paste contract): `/src/app/settings/page.tsx`
-
-```tsx
-"use client";
-import { useRouter, useSearchParams } from "next/navigation";
-import { useState } from "react";
-
-export default function Settings() {
-  const sp = useSearchParams();
-  const r = useRouter();
-  const [contract, setContract] = useState(sp.get("contract") || "");
-  const [fn, setFn] = useState(sp.get("fn") || (process.env.NEXT_PUBLIC_DEFAULT_FN || "mint"));
-
-  return (
-    <main className="p-8 max-w-xl mx-auto space-y-4">
-      <h1 className="text-3xl font-bold">NFT Minter Settings</h1>
-      <label className="block">Contract Address</label>
-      <input className="w-full border rounded p-2" value={contract} onChange={e=>setContract(e.target.value)} placeholder="0x…" />
-      <label className="block">Function Name</label>
-      <input className="w-full border rounded p-2" value={fn} onChange={e=>setFn(e.target.value)} />
-
-      <button
-        className="px-4 py-2 rounded bg-black text-white"
-        onClick={() => r.push(`/frames?contract=${contract}&fn=${fn}`)}
-      >Open Frame</button>
-
-      <p className="text-sm opacity-70">Share the Frame URL on Farcaster. It will render a Mint button.</p>
-    </main>
-  );
-}
-```
-
----
-
-## 1.7 Sample NFT Smart Contract (ERC‑721)
-
-**You asked for a sample, split into copy‑friendly chunks.** This uses OpenZeppelin and exposes a simple `mint()` function. Adjust chain and URIs as needed.
-
-### A) `package.json` (Hardhat)
-
-```json
-{
-  "name": "sample-erc721",
-  "version": "1.0.0",
-  "private": true,
-  "scripts": {
-    "build": "hardhat compile",
-    "deploy": "hardhat run scripts/deploy.ts --network base"
-  },
-  "devDependencies": {
-    "hardhat": "^2.22.10",
-    "@nomicfoundation/hardhat-toolbox": "^5.0.0",
-    "typescript": "^5.5.0",
-    "ts-node": "^10.9.2"
-  },
-  "dependencies": {
-    "@openzeppelin/contracts": "^5.0.0",
-    "dotenv": "^16.4.5"
-  }
-}
-```
-
-### B) `hardhat.config.ts`
-
-```ts
-import { HardhatUserConfig } from "hardhat/config";
-import "@nomicfoundation/hardhat-toolbox";
-import * as dotenv from "dotenv"; dotenv.config();
-
-const config: HardhatUserConfig = {
-  solidity: "0.8.24",
-  networks: {
-    base: {
-      url: process.env.RPC_URL || "",
-      accounts: process.env.PRIVATE_KEY ? [process.env.PRIVATE_KEY] : [],
-      chainId: 8453,
-    },
-  },
+if (!s.success) {
+return {
+image: (
+<div style={{ display: "flex", alignItems: "center", justifyContent: "center", height: "100%", fontSize: 48 }}>
+Invalid or missing contract
+</div>
+),
+buttons: [
+<Button action="link" target="https://yourapp.xyz/settings">Open Settings</Button>,
+],
 };
-export default config;
-```
-
-### C) `.env`
-
-```
-RPC_URL=https://base-mainnet.g.alchemy.com/v2/YOUR_KEY
-PRIVATE_KEY=0xabc... # deployer key
-```
-
-### D) `contracts/SimpleMintNFT.sol`
-
-```solidity
-// SPDX-License-Identifier: MIT
-pragma solidity ^0.8.24;
-
-import {ERC721} from "@openzeppelin/contracts/token/ERC721/ERC721.sol";
-import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
-import {Strings} from "@openzeppelin/contracts/utils/Strings.sol";
-
-contract SimpleMintNFT is ERC721, Ownable {
-    using Strings for uint256;
-
-    uint256 public nextTokenId;
-    string public baseURI;
-    uint256 public constant MAX_SUPPLY = 10000;
-    uint256 public mintPrice = 0; // set >0 for paid mint
-
-    constructor(string memory _name, string memory _symbol, string memory _baseURI) ERC721(_name, _symbol) Ownable(msg.sender) {
-        baseURI = _baseURI;
-    }
-
-    function setBaseURI(string calldata _baseURI) external onlyOwner { baseURI = _baseURI; }
-    function setMintPrice(uint256 _wei) external onlyOwner { mintPrice = _wei; }
-
-    function mint() external payable {
-        require(nextTokenId < MAX_SUPPLY, "Sold out");
-        require(msg.value >= mintPrice, "Insufficient payment");
-        _safeMint(msg.sender, nextTokenId++);
-    }
-
-    function tokenURI(uint256 tokenId) public view override returns (string memory) {
-        require(_ownerOf(tokenId) != address(0), "Not minted");
-        return string(abi.encodePacked(baseURI, tokenId.toString(), ".json"));
-    }
-}
-```
-
-### E) `scripts/deploy.ts`
-
-```ts
-import { ethers } from "hardhat";
-
-async function main() {
-  const name = "FrameMint";
-  const symbol = "FRM";
-  const baseURI = "ipfs://QmYourCID/";
-
-  const Factory = await ethers.getContractFactory("SimpleMintNFT");
-  const nft = await Factory.deploy(name, symbol, baseURI);
-  await nft.waitForDeployment();
-
-  console.log("NFT deployed:", await nft.getAddress());
 }
 
-main().catch((e) => { console.error(e); process.exit(1); });
-```
 
-> **Hooking up to the Frame:** Deploy the contract, then paste its address into your app’s **Settings**, and your Frame begins minting to it using the `mint()` function.
+const { contract, fn } = s.data;
 
----
 
-## 2) Like Counter App (Frame + Web)
-
-Tracks **likes received** by your FID, and **likes you’ve given** to others.
-
-### 2.1 Project bootstrap
-
-```bash
-npx create-next-app@latest farcaster-like-counter --ts --app --tailwind
-cd farcaster-like-counter
-pnpm add neynar frames.js zod
-```
-
-### 2.2 Env (.env.local)
-
-```
-NEYNAR_API_KEY=YOUR_NEYNAR_API_KEY
-```
-
-### 2.3 Server helpers: `/src/app/api/likes/route.ts`
-
-Fetch totals with Neynar. (You can cache for 60–300s to avoid rate limits.)
-
-```ts
-import { NextRequest } from "next/server";
-
-const NEYNAR = process.env.NEYNAR_API_KEY!;
-const BASE = "https://api.neynar.com/v2/farcaster";
-
-async function getLikesReceived(fid: string) {
-  const r = await fetch(`${BASE}/user/reactions?fid=${fid}&type=like&direction=received`, {
-    headers: { accept: "application/json", api_key: NEYNAR }, next: { revalidate: 120 }
-  });
-  const j = await r.json();
-  return j.total || j.result?.total || 0;
-}
-
-async function getLikesGiven(fid: string) {
-  const r = await fetch(`${BASE}/user/reactions?fid=${fid}&type=like&direction=given`, {
-    headers: { accept: "application/json", api_key: NEYNAR }, next: { revalidate: 120 }
-  });
-  const j = await r.json();
-  return j.total || j.result?.total || 0;
-}
-
-export async function GET(req: NextRequest) {
-  const { searchParams } = new URL(req.url);
-  const fid = searchParams.get("fid");
-  if (!fid) return new Response("Missing fid", { status: 400 });
-
-  const [received, given] = await Promise.all([getLikesReceived(fid), getLikesGiven(fid)]);
-  return Response.json({ fid, received, given });
-}
-```
-
-### 2.4 Web UI: `/src/app/page.tsx`
-
-```tsx
-"use client";
-import { useState } from "react";
-
-export default function Home() {
-  const [fid, setFid] = useState(\"\");
-  const [data, setData] = useState<any>(null);
-  const [loading, setLoading] = useState(false);
-
-  async function load() {
-    setLoading(true);
-    const res = await fetch(`/api/likes?fid=${fid}`);
-    const j = await res.json();
-    setData(j);
-    setLoading(false);
-  }
-
-  return (
-    <main className="max-w-xl mx-auto p-8 space-y-4">
-      <h1 className="text-3xl font-bold">Farcaster Like Counter</h1>
-      <input className="border p-2 rounded w-full" placeholder="Enter FID (e.g. 5650)" value={fid} onChange={(e)=>setFid(e.target.value)} />
-      <button className="bg-black text-white rounded px-4 py-2" onClick={load} disabled={loading || !fid}>
-        {loading ? "Loading…" : "Count Likes"}
-      </button>
-
-      {data && (
-        <div className="border rounded p-4">
-          <div className="text-xl">FID: {data.fid}</div>
-          <div className="mt-2">Likes received: <b>{data.received}</b></div>
-          <div>Likes given: <b>{data.given}</b></div>
-        </div>
-      )}
-    </main>
-  );
-}
-```
-
-### 2.5 Frame route: `/src/app/frames/route.tsx`
-
-Displays counts as an image and offers a refresh button. Users can share it as a Frame.
-
-```tsx
-import { createFrames, Button } from "frames.js/next";
-
-const frames = createFrames({ basePath: "/frames" });
-
-async function counters(fid: string) {
-  const r = await fetch(`${process.env.NEXT_PUBLIC_BASE_URL}/api/likes?fid=${fid}`, { cache: "no-store" });
-  return r.json();
-}
-
-export const GET = frames(async (ctx) => {
-  const fid = (ctx.searchParams.fid as string) || (ctx.user?.fid?.toString() ?? "");
-  if (!fid) {
-    return {
-      image: <div style={{ display: "grid", placeItems: "center", height: "100%", fontSize: 42 }}>Provide FID in settings</div>,
-      buttons: [<Button action="link" target="https://yourapp.xyz">Open App</Button>],
-    };
-  }
-
-  const data = await counters(fid);
-
-  return {
-    image: (
-      <div style={{ display: "grid", placeItems: "center", height: "100%", fontSize: 48 }}>
-        <div>Likes Received: {data.received}</div>
-        <div>Likes Given: {data.given}</div>
-        <div style={{ fontSize: 24, opacity: 0.7 }}>FID {fid}</div>
-      </div>
-    ),
-    buttons: [
-      <Button action="post" target={`/frames?fid=${fid}`}>Refresh</Button>,
-      <Button action="link" target={`https://warpcast.com/~/profile?fid=${fid}`}>Profile</Button>,
-    ],
-  };
+return {
+image: (
+<div style={{ display: "grid", placeItems: "center", height: "100%", fontSize: 56 }}>
+Mint your NFT
+<div style={{ fontSize: 24, opacity: 0.8 }}>Contract: {contract.slice(0,6)}…{contract.slice(-4)}</div>
+</div>
+),
+buttons: [
+<Button action="tx" target={`/frames/tx?contract=${contract}&fn=${fn}`}>Mint</Button>,
+<Button action="link" target={`https://basescan.org/address/${contract}`}>View Contract</Button>,
+],
+};
 });
-```
-
----
-
-## 3) Deployment & Frame URL
-
-1. Deploy both Next.js apps (Vercel works great). Set env vars in the dashboard.
-2. Copy the Frame endpoint URL (e.g., `https://minter.yourapp.xyz/frames`) and post it on Warpcast.
-3. For the Minter, open **Settings**, paste the **contract address**, and share that settings-specific Frame URL.
-
----
-
-## 4) Notes & Customization
-
-* **Paid mints**: set `mintPrice` in the contract and change `value` in the tx route.
-* **Mint with args**: add inputs to the ABI and collect them via Frame state (`ctx.state`) or query params.
-* **Allowlist**: add a `bytes32 merkleRoot` and verify in `mint()`.
-* **Metadata**: serve JSON from IPFS or your API so `tokenURI` resolves.
-* **Rate limits**: cache Neynar requests with `revalidate` or an Edge KV.
-* **Security**: validate that pasted contracts actually implement your target function (fetch ABI + check selector) before exposing a tx button.
-
----
-
-## 5) Quick Checklist
-
-* [ ] Get Neynar key and set `.env.local`
-* [ ] Deploy the sample ERC‑721 (Hardhat scripts included)
-* [ ] Paste contract into **NFT Minter Settings**
-* [ ] Post Frame URL on Warpcast
-* [ ] For Like Counter, post `/frames?fid=YOUR_FID`
-
----
-
-If you paste your exact mint function or preferred chain, I’ll tailor the tx route/ABI to match and, if needed, add signature-based or delegated minting.
