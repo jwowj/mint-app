@@ -1,50 +1,59 @@
 import { createFrames, Button } from "frames.js/next";
 import { z } from "zod";
 
-
 const frames = createFrames({ basePath: "/frames" });
 
-
 const Settings = z.object({
-contract: z.string().regex(/^0x[a-fA-F0-9]{40}$/),
-fn: z.string().default(process.env.MINT_FUNCTION_NAME || "mint"),
+  contract: z.string().regex(/^0x[a-fA-F0-9]{40}$/),
+  fn: z.string().default(process.env.MINT_FUNCTION_NAME || "mint"),
 });
-
 
 export const GET = frames(async (ctx) => {
-const s = Settings.safeParse({
-contract: (ctx.searchParams.contract as string) || process.env.DEFAULT_NFT_CONTRACT,
-fn: (ctx.searchParams.fn as string) || process.env.MINT_FUNCTION_NAME || "mint",
-});
+  const s = Settings.safeParse({
+    contract: (ctx.searchParams.contract as string) || process.env.DEFAULT_NFT_CONTRACT,
+    fn: (ctx.searchParams.fn as string) || process.env.MINT_FUNCTION_NAME || "mint",
+  });
 
+  if (!s.success) {
+    return {
+      image: (
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            height: "100%",
+            fontSize: 48,
+          }}
+        >
+          Invalid or missing contract
+        </div>
+      ),
+      buttons: [<Button action="link" target="https://yourapp.xyz/settings">Open Settings</Button>],
+    };
+  }
 
-if (!s.success) {
-return {
-image: (
-<div style={{ display: "flex", alignItems: "center", justifyContent: "center", height: "100%", fontSize: 48 }}>
-Invalid or missing contract
-</div>
-),
-buttons: [
-<Button action="link" target="https://yourapp.xyz/settings">Open Settings</Button>,
-],
-};
-}
+  const { contract, fn } = s.data;
 
-
-const { contract, fn } = s.data;
-
-
-return {
-image: (
-<div style={{ display: "grid", placeItems: "center", height: "100%", fontSize: 56 }}>
-Mint your NFT
-<div style={{ fontSize: 24, opacity: 0.8 }}>Contract: {contract.slice(0,6)}…{contract.slice(-4)}</div>
-</div>
-),
-buttons: [
-<Button action="tx" target={`/frames/tx?contract=${contract}&fn=${fn}`}>Mint</Button>,
-<Button action="link" target={`https://basescan.org/address/${contract}`}>View Contract</Button>,
-],
-};
+  return {
+    image: (
+      <div
+        style={{
+          display: "grid",
+          placeItems: "center",
+          height: "100%",
+          fontSize: 56,
+        }}
+      >
+        Mint your NFT
+        <div style={{ fontSize: 24, opacity: 0.8 }}>
+          Contract: {contract.slice(0, 6)}…{contract.slice(-4)}
+        </div>
+      </div>
+    ),
+    buttons: [
+      <Button action="tx" target={`/frames/tx?contract=${contract}&fn=${fn}`}>Mint</Button>,
+      <Button action="link" target={`https://basescan.org/address/${contract}`}>View Contract</Button>,
+    ],
+  };
 });
